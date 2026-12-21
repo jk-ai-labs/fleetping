@@ -388,8 +388,8 @@ class _ApiHandler(BaseHTTPRequestHandler):
     def _mesh_sync_get(self):
         engine = self.server.engine
         mesh = engine.mesh
-        mode, pid = mesh.authenticate(self.headers, b"")
-        key = mesh.response_sign_key()
+        mode, pid, via_anchor = mesh.authenticate(self.headers, b"")
+        key = mesh.response_sign_key(via_anchor)
         if mode == "authorized":
             self._send_signed(200, mesh.sync_payload(), key)
         elif mode in ("pending", "join"):
@@ -458,8 +458,8 @@ class _ApiHandler(BaseHTTPRequestHandler):
             data = json.loads(raw) if raw else {}
         except ValueError:
             data = {}
-        mode, pid = mesh.authenticate(self.headers, raw)
-        key = mesh.response_sign_key()
+        mode, pid, via_anchor = mesh.authenticate(self.headers, raw)
+        key = mesh.response_sign_key(via_anchor)
         if mode == "authorized":
             mesh.receive(data, client_ip=self.client_address[0], push=True,
                          expected_pid=pid)

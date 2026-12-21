@@ -88,6 +88,10 @@ def _add_common_args(parser, with_web):
                         help="TLS fingerprint pin for a peer URL "
                              "(host:port=sha256:..); can be given multiple times and "
                              "is persistent – alternatively manage in the GUI")
+    parser.add_argument("--require-pin", action="store_true",
+                        help="Refuse https:// peers without a pin on first contact "
+                             "(hardening opt-in; without it the first contact "
+                             "bootstraps the pin via TOFU)")
     parser.add_argument("--admin-user", default="admin",
                         help="Admin user for the engine API/web GUI (default: admin)")
     parser.add_argument("--admin-pass-file", default=None, metavar="PATH",
@@ -297,7 +301,8 @@ def main(argv=None):
                 extra_payload=engine._extra_payload,
                 trust_anchor=_resolve_trust_anchor(args),
                 tls_context=tls_setup.context if tls_setup else None,
-                tls_fingerprint=tls_setup.fingerprint if tls_setup else None)
+                tls_fingerprint=tls_setup.fingerprint if tls_setup else None,
+                require_pin=getattr(args, "require_pin", False))
     engine.mesh = mesh
     engine.sync_monitors(mesh.active_hosts())
     engine.sync_link_monitors(mesh.peer_ids())

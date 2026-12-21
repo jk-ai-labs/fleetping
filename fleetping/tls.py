@@ -52,6 +52,15 @@ class MissingPin(Exception):
     """No fingerprint pinned for an https:// peer URL."""
 
 
+class PinRequired(Exception):
+    """Contact refused: peer URL is https but no pin exists and
+    ``--require-pin`` is set (open-join hardening opt-in)."""
+
+    def __init__(self, url):
+        super().__init__(f"No pin for {url} and --require-pin is set")
+        self.url = url
+
+
 # -- Certificate ----------------------------------------------------------------
 
 def cert_dir(store_dir=None):

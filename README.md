@@ -86,6 +86,7 @@ pip install --user .        # or pipx install .
 | `--no-tls` | – | disable TLS (plain-HTTP mesh, only on a trusted network) |
 | `--tls-cert` / `--tls-key` | – | use an existing certificate instead of the generated one |
 | `--peer-pin` | – | TLS fingerprint pin `host:port=sha256:…` (can be given multiple times, persistent; also in `web` mode) |
+| `--require-pin` | – | refuse https peers without a pin on first contact (hardening opt-in; default bootstraps the pin via TOFU) |
 
 
 ## Web GUI
@@ -300,6 +301,11 @@ the GUI (mesh tab, **TLS / fingerprint pinning**). Disabling only with
   data**: mismatch → connection discarded + ERROR (suspected MITM or
   rotated certificate → then deliberately re-pin, via GUI or
   `--peer-pin host:port=sha256:…`; manual pins take precedence).
+- **Response verification order** (sync responses, pull and push): peer
+  secret → trust anchor (adoption) → TLS pin that existed before the
+  contact. Without any of these (first contact in open-join mode) only the
+  `status` field is acted on – data is discarded with a warning. See
+  „Limits (honestly)" for the residual TOFU window and `--require-pin`.
 
 - TLS provides **confidentiality** (host list, measurements, trust
   directory are no longer in cleartext on the network); the HMAC auth
@@ -350,11 +356,21 @@ the GUI (mesh tab, **TLS / fingerprint pinning**). Disabling only with
   joins and (after a name has been approved) also sync as that name. An
   anchor leak = root compromise → rotate the anchor (affects only the join/
   adoption stage, existing authorizations remain).
-- The **adoption response** (first payload after approval) cannot yet be
-  signature-verified by the peer, because it only learns the receiver's
-  secret from that response; it relies on the channel side in the meantime
-  (Tailscale/LAN, URL from `--peer`). From the following sync on, verification is
-  performed.
+- **First contact is unverified by design and carries no data:** a sync
+  response is merged only when it verifies via the peer secret, the trust
+  anchor (adoption responses are signed with the anchor) or a TLS pin that
+  already existed before the contact. Without one of these (first contact,
+  open-join mode, no pin yet) only the `status` field is acted on; data in
+  such a response is discarded with a warning (MITM protection). Consequence
+  for the TOFU bootstrap: an attacker winning the *first* contact gets no
+  data but can pin their own certificate via TOFU – the following contact
+  would then trust them. Mitigations: `--require-pin` (refuses unpinned
+  https peers before contact), Tailscale/LAN, and the approval screen
+  showing name + IP + fingerprint.
+- The **adoption response** (first payload after approval) is signed with
+  the trust anchor in anchor mode, so the joining peer verifies it with the
+  anchor it holds. In open-join mode (no anchor) adoption relies on the
+  pinned TLS channel (see above).
 - Replay within the ±120 s window is theoretically possible (sync payloads
   are idempotent); a nonce cache would be a later extension.
 - Persisted secrets (`instance.json`, `trust.json`) are stored in cleartext
