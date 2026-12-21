@@ -58,7 +58,7 @@ class Mesh:
     def __init__(self, name, port, peer_urls=(), interval=5.0, initial=None,
                  on_hosts=None, on_peers=None, extra_payload=None,
                  trust_anchor=None, store_dir=None,
-                 tls_context=None, tls_fingerprint=None):
+                 tls_context=None, tls_fingerprint=None, require_pin=False):
         self.name = name
         self.port = port
         self.interval = interval
@@ -71,6 +71,8 @@ class Mesh:
         # Trust anchor (root secret): without it, open mode (no peer auth)
         self.trust_anchor = trust_anchor or None
         self._auth_enabled = bool(trust_anchor)
+        # Opt-in hardening: refuse https peer URLs without a pin (--require-pin)
+        self._require_pin = bool(require_pin)
         # Own instance secret + trust table (persisted, 0600)
         self._store_dir = store_dir
         self._own_secret = auth.load_instance_secret(store_dir)
@@ -218,11 +220,16 @@ class Mesh:
     # -- peer authorization -------------------------------------------------
 
     def authenticate(self, headers, body):
-        """(mode, pid) for an incoming sync request.
+        """(mode, pid, via_anchor) for an incoming sync request.
 
         mode: ``authorized``, ``pending`` (valid anchor signature, not yet
         approved), ``join`` (request without signature -- only without an
         anchor), ``revoked``/``rejected`` (denied/revoked), ``invalid``.
+
+        ``via_anchor``: True when the request was verified with the trust
+        anchor because the peer does not (yet) know its instance secret
+        (adoption sync). The engine then signs the response with the
+        anchor so the peer can verify it with the key it holds.
 
         Without a trust anchor, ``join`` is the normal join path: the
         request is not cryptographically verified (pure name declaration via
@@ -232,7 +239,8 @@ class Mesh:
         pid = headers.get("X-Fleetping-Id")
         if not pid:
             # Without an anchor: even unlabeled requests are only requests
-            return ("join" if not self._auth_enabled else "invalid"), None
+            return (("join" if not self._auth_enabled else "invalid"),
+                    None, False)
         with self._lock:
             entry = self.trust.get(pid)
             secret = entry.get("secret") if entry else None
@@ -241,12 +249,12 @@ class Mesh:
         if status == "authorized" and secret:
             ok, _ = auth.verify_sig(headers, secret, body)
             if ok:
-                return "authorized", pid
+                return "authorized", pid, False
             if not self._auth_enabled:
                 # Without an anchor there is no fallback key: an unresolved
                 # signature under an authorized name is invalid (not passed
                 # through as join -- otherwise impersonation would be possible)
-                return "invalid", pid
+                return "invalid", pid, False
             # Bootstrap/adoption: the peer does not know our secret yet and
             # signs with the anchor. The payload (incl. the trust directory)
             # is delivered once so it can take over the secret. Only with a
@@ -255,30 +263,30 @@ class Mesh:
             if ok:
                 log.info("mesh: peer %s still signs with the anchor – secret "
                          "will be taken over (adoption sync)", pid)
-                return "authorized", pid
-            return "invalid", pid
+                return "authorized", pid, True
+            return "invalid", pid, False
         if status == "revoked" and secret:
             ok, _ = auth.verify_sig(headers, secret, body)
             if ok:
-                return "revoked", pid
+                return "revoked", pid, False
             if not self._auth_enabled:
                 # Peer no longer signs with the old secret: new request
                 # (admin can approve again)
-                return "join", pid
+                return "join", pid, False
             # Peer has dropped its trust and signs with the anchor: a new
             # request is allowed (admin can approve again).
             ok, _ = auth.verify_sig(headers, self.trust_anchor, body)
-            return ("pending" if ok else "invalid"), pid
+            return (("pending" if ok else "invalid"), pid, False)
         if not self._auth_enabled:
             # Open join mode: request without signature. Data is only
             # provided after approval (the engine API treats "join" like "pending").
-            return ("rejected" if denied else "join"), pid
+            return (("rejected" if denied else "join"), pid, False)
         ok, _ = auth.verify_sig(headers, self.trust_anchor, body)
         if not ok:
-            return "invalid", pid
+            return "invalid", pid, False
         if denied:
-            return "rejected", pid
-        return "pending", pid
+            return "rejected", pid, False
+        return "pending", pid, False
 
     def register_pending(self, pid, claim_secret=None, url=None,
                          fingerprint=None):
@@ -714,20 +722,23 @@ class Mesh:
                     return self._own_secret
         return self.trust_anchor
 
-    def response_sign_key(self):
-        """Key for sync responses: own secret.
+    def response_sign_key(self, via_anchor=False):
+        """Key for sync responses.
 
-        Peers verify with ``trust[us]`` -- adoption-weak: whoever does not
-        yet know our secret (first contact) does not check the response.
+        Normal case: the own secret – peers verify with ``trust[us]``.
+        Adoption case (``via_anchor``: the request arrived with a valid
+        anchor signature because the peer does not know our secret yet):
+        the anchor – the joining peer verifies the response with the anchor
+        it holds, so even the adoption sync is authenticated.
         """
-        return self._own_secret
+        return self.trust_anchor if via_anchor else self._own_secret
 
     def _response_key(self, url):
-        """Verification key for responses: only the peer secret, never the
-        anchor.
+        """Verification key for responses: the peer secret, else the anchor.
 
-        Before adoption the peer's secret is unknown; the response is then
-        accepted (first contact) and only logged.
+        Before adoption the peer's secret is unknown; such responses are
+        then only acted on via their ``status`` field – never with data
+        (see ``_verify_sync_response``).
         """
         pid = self._pid_for_url(url)
         with self._lock:
@@ -742,11 +753,14 @@ class Mesh:
 
         With active TLS, only https with fingerprint check (before sending
         the data); otherwise plain HTTP via urllib. HTTP error statuses are
-        not raised as exceptions but passed through.
+        not raised as exceptions but passed through. With ``--require-pin``
+        an https URL without a pin is refused before contact.
         """
         headers = self._auth_headers(url, body or b"")
         if self._tls_context:
             pin = self.pin_for_url(url)
+            if not pin and self._require_pin:
+                raise tls.PinRequired(url)
             status, hdrs, rbody, fp = tls.pinned_request(
                 url.rstrip("/") + SYNC_PATH, method=method, body=body,
                 headers=headers, pin=pin, timeout=3)
@@ -786,11 +800,15 @@ class Mesh:
             # exchange
             payload["claim"] = {"secret": self._own_secret}
         body = json.dumps(payload).encode("utf-8")
+        had_pin = bool(self._tls_context and self.pin_for_url(url))
         try:
-            status, _headers, resp_body = self._http_sync(url, "POST", body)
+            status, headers, resp_body = self._http_sync(url, "POST", body)
         except tls.PinMismatch as exc:
             self._warn_http(url, "pin-mismatch",
                             f"expected {exc.expected}, got {exc.got}")
+            return
+        except tls.PinRequired:
+            self._warn_pin_required(url)
             return
         except (urllib.error.URLError, OSError) as exc:
             log.debug("mesh: push to %s failed: %s", url, exc)
@@ -800,16 +818,111 @@ class Mesh:
             self._handle_sync_error(url, resp_body)
             return
         try:
-            self._handle_sync_response(url, json.loads(resp_body))
+            resp = json.loads(resp_body)
         except ValueError:
-            pass
+            return
+        self._dispatch_sync_response(url, headers, resp_body, resp,
+                                     source_url=None, had_pin=had_pin)
+
+    def _dispatch_sync_response(self, url, headers, raw_body, payload,
+                                source_url, had_pin=False):
+        """Verify a sync response and act on it (pull and push alike).
+
+        Verification candidates, in order: the peer secret (once known and
+        authorized), the trust anchor (adoption responses are signed with
+        the anchor by the responder), then an TLS pin that already existed
+        before this contact (the channel is authenticated by the pin).
+        Unverified responses are acted on via their ``status`` field only –
+        data in them is discarded (first-contact MITM protection).
+        """
+        kind, expected_pid = self._verify_sync_response(url, headers,
+                                                        raw_body, payload,
+                                                        had_pin=had_pin)
+        if kind == "invalid":
+            return
+        if kind == "unverified":
+            self._discard_unverified(url, payload)
+            self._warned_unreachable.pop(url, None)
+            return
+        self._warned_unreachable.pop(url, None)
+        self._handle_sync_response(url, payload, source_url=source_url,
+                                   expected_pid=expected_pid)
+
+    def _verify_sync_response(self, url, headers, raw_body, payload,
+                              had_pin=False):
+        """(kind, expected_pid) for a sync response.
+
+        kind: ``verified`` (signature ok, data may be merged), ``invalid``
+        (signature present but wrong – discard entirely), ``unverified``
+        (no key available – status field only).
+
+        ``had_pin``: a TLS pin existed before this contact – the channel
+        is authenticated by the pin, so the payload (including the peer's
+        secret claim) may be adopted. A pin adopted by TOFU during this
+        very contact does not count.
+        """
+        key = self._response_key(url)
+        if key:
+            ok, resp_pid = auth.verify_sig(headers, key, raw_body)
+            if not ok:
+                log.warning("mesh: response from %s has no valid signature "
+                            "– sync discarded", url)
+                return "invalid", None
+            return "verified", resp_pid
+        if self._auth_enabled and self.trust_anchor:
+            ok, _ = auth.verify_sig(headers, self.trust_anchor, raw_body)
+            if ok:
+                # Adoption response: the anchor authenticates the payload
+                # (root of trust); the claimed pid is the responder's.
+                pid = payload.get("self") \
+                    if isinstance(payload, dict) else None
+                return ("verified",
+                        pid if isinstance(pid, str) and pid else None)
+        if self._tls_context and had_pin:
+            pid = payload.get("self") \
+                if isinstance(payload, dict) else None
+            return ("verified",
+                    pid if isinstance(pid, str) and pid else None)
+        return "unverified", None
+
+    def _discard_unverified(self, url, payload):
+        """First contact without a verification key: act on ``status`` only.
+
+        Data in an unverified response (trust/hosts/relay/measurements) is
+        discarded – a forged reply on the very first contact (MITM on the
+        network path) could otherwise inject a trust directory.
+        """
+        if not isinstance(payload, dict):
+            return
+        extra = sorted(set(payload) - {"status"})
+        if extra:
+            log.warning("mesh: unverified response from %s carries data "
+                        "(%s) – discarded (first contact without pin/secret; "
+                        "MITM suspicion or peer bug)", url, ", ".join(extra))
+        if payload.get("status") == "pending":
+            now = time.time()
+            last = self._waiting_noted.get(url, 0.0)
+            if now - last >= 60:
+                self._waiting_noted[url] = now
+                log.info("mesh: %s is waiting for authorization by %s",
+                         self.name, url)
+
+    def _warn_pin_required(self, url):
+        self._warn_http(url, "require-pin",
+                        "refusing to contact without a pin (--require-pin); "
+                        "pin via GUI ('Set pin') or --peer-pin host:port="
+                        "sha256:...")
 
     def _pull(self, url):
+        had_pin = bool(self._tls_context and self.pin_for_url(url))
         try:
             status, headers, body = self._http_sync(url, "GET")
         except tls.PinMismatch as exc:
             self._warn_http(url, "pin-mismatch",
                             f"expected {exc.expected}, got {exc.got}")
+            return False
+        except tls.PinRequired:
+            self._warn_pin_required(url)
             return False
         except (urllib.error.URLError, OSError, ValueError) as exc:
             self._warn_unreachable(url, exc)
@@ -818,26 +931,12 @@ class Mesh:
             self._warn_bad_response(url, status)
             self._handle_sync_error(url, body)
             return False
-        # Verify the response once the peer secret is known; on first
-        # contact (adoption, secret not yet known) it is accepted.
-        # With a valid signature the header Id is the authenticated
-        # identity -- payload["self"] must match it (identity binding).
-        expected_pid = None
-        key = self._response_key(url)
-        if key:
-            ok, resp_pid = auth.verify_sig(headers, key, body)
-            if not ok:
-                log.warning("mesh: response from %s has no valid signature "
-                            "– sync discarded", url)
-                return False
-            expected_pid = resp_pid
         try:
             payload = json.loads(body)
         except ValueError:
             return False
-        self._warned_unreachable.pop(url, None)
-        self._handle_sync_response(url, payload, source_url=url,
-                                   expected_pid=expected_pid)
+        self._dispatch_sync_response(url, headers, body, payload,
+                                     source_url=url, had_pin=had_pin)
         return True
 
     # -- TLS pins (out-of-band) ------------------------------------------------
