@@ -203,8 +203,18 @@ multi-home URLs.
 The **trust anchor** is a shared root secret that is set identically on all
 instances that should trust each other: `--trust-anchor SECRET`,
 env `FLEETPING_TRUST_ANCHOR` or `--trust-anchor-file PATH`. It is
-**optional** and only authenticates **join/adoption requests**;
-afterwards the traffic runs on the instance secrets.
+**optional**. The anchor is a shared secret **and the authorization
+itself**: with an anchor configured, a request carrying a valid anchor
+signature is authorized immediately – **no manual approval needed**.
+Afterwards the traffic runs HMAC-verified on the instance secrets.
+
+**With anchor: automatic authorization.** Anyone who can produce a valid
+anchor signature joins without a GUI gate; the secret takeover happens
+via the trust directory in the (anchor-verified) exchange, and one-way
+meshes (only the joining side dials) converge without any approval.
+A **revoke/reject overrides the anchor**: a locally revoked or denied
+peer is refused even with a valid anchor signature (kill switch);
+"Allow again" in the GUI lifts it.
 
 **Without anchor: open join mode.** Anyone who can reach the engine port
 can submit a request (instance name + IP appear in the GUI under "Peer
@@ -218,10 +228,6 @@ own secret as a claim, the response returns the own secret).
 existing open peers re-register once as a request → click "Authorize"
 in the GUI once → then continue unchanged.
 
-**With an anchor**, requests are additionally verified cryptographically
-(only whoever has the anchor can request) – a stricter variant for networks
-with unknown participants.
-
 ### Instance secrets and HMAC
 
 Every instance generates its own secret on first start
@@ -234,19 +240,27 @@ Key: the own secret (the receiver verifies with its
 
 ### Approval flow (GUI in the mesh tab, "Peer authorization" section)
 
-1. Peer starts with `--peer …` and submits a **request** (anchor signature +
-   its secret as a claim) – the receiver keeps it as **pending**.
+Open-join mode (no anchor) – the GUI gate:
+
+1. Peer starts with `--peer …` and submits a **request** (its secret as
+   a claim, plus TLS fingerprint) – the receiver keeps it as **pending**.
 2. Admin **approves** or **rejects** (rejection is sticky until
    "Allow again").
 3. The peer's next sync runs through the adoption stage: it still signs
-   with the anchor, receives the full payload (incl. trust directory
-   with the receiver's secret) and adopts the secret from the following sync on.
+   with the anchor (or, without anchor, unverified), receives the full
+   payload (incl. trust directory with the receiver's secret) and adopts
+   the secret from the following sync on.
 4. **Propagation**: authorizations travel mesh-wide in the trust directory of
    every sync payload (latest-wins by timestamp) – an approval
    on one instance applies to the whole pool; secrets are
    exchanged between authorized instances in the process.
 5. **Revocation** (GUI): the peer is rejected, drops its trust and
    submits a new request on the next run.
+
+Anchor mode – no GUI gate: requests with a valid anchor signature are
+authorized on arrival (log line "anchor-authorized peer …"); the GUI
+section only serves for revocation and for lifting a revoke ("Allow
+again").
 
 Non-mesh endpoints of the engine API (`/status`, `/hosts`, `/reset`,
 `/mesh/state|view`, approve/reject/revoke) are only reachable from
@@ -325,8 +339,9 @@ the GUI (mesh tab, **TLS / fingerprint pinning**). Disabling only with
   engine port can submit a request (name + IP appear in the GUI under
   "Peer authorization"), but receives **no data** until the admin
   approves the request. Startup is not refused, but it is logged
-  prominently. With a trust anchor, requests are additionally verified
-  cryptographically (stricter variant).
+  prominently. **With a trust anchor**, the anchor signature *is* the
+  approval: peers join automatically (no GUI gate); a revoke/reject
+  overrides the anchor (kill switch, "Allow again" lifts it).
 - **Identity binding**: the header ID authenticated via HMAC is
   binding; a payload claiming to be another name is
   discarded (always for the POST path, for the pull path when the response
@@ -352,10 +367,12 @@ the GUI (mesh tab, **TLS / fingerprint pinning**). Disabling only with
 
 ### Limits (honestly)
 
-- Whoever holds the **anchor** is in the trust circle: they can submit
-  joins and (after a name has been approved) also sync as that name. An
-  anchor leak = root compromise → rotate the anchor (affects only the join/
-  adoption stage, existing authorizations remain).
+- Whoever holds the **anchor** *is* the trust circle: in anchor mode the
+  anchor signature is the approval, so an anchor holder joins
+  immediately and can also sync under any name. An anchor leak = root
+  compromise → rotate the anchor and revoke the affected instances
+  (revocations survive the rotation and override the new anchor until
+  lifted).
 - **First contact is unverified by design and carries no data:** a sync
   response is merged only when it verifies via the peer secret, the trust
   anchor (adoption responses are signed with the anchor) or a TLS pin that
