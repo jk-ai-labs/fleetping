@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>fleetping</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <h1>fleetping</h1>
+    <nav class="tabs">
+      <button id="tab-hosts" type="button">Hosts</button>
+      <button id="tab-mesh" type="button">Mesh</button>
+    </nav>
+    <form id="add-form">
+      <input id="add-input" type="text" placeholder="Add host (e.g. 192.168.1.1)"
+             autocomplete="off" spellcheck="false" required>
+      <button type="submit">Add</button>
+    </form>
+    <button id="reset-all" type="button" title="Reset the counters of all hosts">
+      Reset all counters
+    </button>
+    <a id="logout-link" class="logout" href="/logout"
+       title="Log out">Log out</a>
+  </header>
+
+  <div id="error" class="error hidden" role="alert"></div>
+
+  <main id="hosts-view">
+    <p class="empty hidden" id="empty-hint">No hosts – add a host above.</p>
+    <div id="hosts"></div>
+  </main>
+
+  <section id="mesh-view" class="hidden">
+    <div id="mesh-graph"></div>
+    <div id="tls-box">
+      <h3>TLS / fingerprint pinning</h3>
+      <div id="tls-own"></div>
+      <div id="tls-pins"></div>
+      <form id="tls-pin-form">
+        <input id="tls-pin-target" type="text" placeholder="host:port"
+               autocomplete="off" spellcheck="false" required>
+        <input id="tls-pin-fp" type="text" placeholder="sha256:…"
+               autocomplete="off" spellcheck="false" required>
+        <button type="submit">Set pin</button>
+      </form>
+    </div>
+    <div id="peer-auth">
+      <h3>Peer authorization</h3>
+      <p id="peer-mode" class="peer-mode"></p>
+      <div id="peer-pending"></div>
+      <div id="peer-rejected"></div>
+      <div id="peer-trust"></div>
+    </div>
+    <p id="mesh-hint" class="hint hidden">This instance does not know any peers yet.
+      Without <code>--peer http://&lt;peer&gt;:8791</code> it does not actively
+      connect to anyone and only receives data when other instances contact it.</p>
+    <p class="hint">Click a link to show its history;
+      click a node to highlight its connections
+      (click on empty space to clear the highlight).</p>
+  </section>
+
+  <div id="detail" class="detail hidden" role="dialog" aria-label="Link details">
+    <div class="detail-box">
+      <div class="detail-head">
+        <h2 id="detail-title"></h2>
+        <button id="detail-close" type="button" title="Close">×</button>
+      </div>
+      <div id="detail-stats" class="stats"></div>
+      <div id="detail-strip"></div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

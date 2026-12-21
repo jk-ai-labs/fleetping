@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>fleetping – Login</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="login-body">
+  <main class="login-box">
+    <h1>fleetping</h1>
+    <p class="hint">Login required</p>
+    <!--ERROR-->
+    <form method="post" action="/login">
+      <label for="user">Username</label>
+      <input id="user" name="user" autocomplete="username"
+             autocapitalize="none" spellcheck="false" required>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password"
+             autocomplete="current-password" required>
+      <button type="submit">Log in</button>
+    </form>
+    <p class="hint">The password comes from <code>FLEETPING_ADMIN_PASS</code>,
+      the password file, or <code>admin.json</code> (generated).</p>
+  </main>
+</body>
+</html>

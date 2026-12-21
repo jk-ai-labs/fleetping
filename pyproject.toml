@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fleetping"
+version = "0.1.0"
+description = "Ping tool with web GUI: monitor hosts via CLI or GUI, latency history as green/red bar timeline"
+license = {text = "MIT"}
+readme = "README.md"
+requires-python = ">=3.10"
+
+[project.scripts]
+fleetping = "fleetping.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["fleetping*"]
+
+[tool.setuptools.package-data]
+fleetping = ["static/*"]
