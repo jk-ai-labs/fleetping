@@ -640,7 +640,9 @@ function renderPeerAuth(data) {
   peerRejectedEl.replaceChildren();
   peerTrustEl.replaceChildren();
   peerModeEl.textContent = data.auth_mode === "anchor"
-    ? "Mode: trust anchor active – joins are cryptographically verified."
+    ? "Mode: trust anchor active – anchor-signed peers are authorized "
+      + "automatically (the anchor is the approval). Revoke/Reject "
+      + "overrides this."
     : "Mode: open join – requests (name + IP) appear here and "
       + "need approval before they receive data.";
 
@@ -702,6 +704,10 @@ function renderPeerAuth(data) {
     row.append(name, status);
     if (t.status === "authorized") {
       row.appendChild(peerActionButton("Revoke", "revoke", t.id));
+    } else {
+      // Lift a revoke (also re-admits peers in anchor mode, where the
+      // revoke overrides the anchor)
+      row.appendChild(peerActionButton("Allow again", "approve", t.id));
     }
     peerTrustEl.appendChild(row);
   }

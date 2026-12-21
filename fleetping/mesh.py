@@ -222,19 +222,26 @@ class Mesh:
     def authenticate(self, headers, body):
         """(mode, pid, via_anchor) for an incoming sync request.
 
-        mode: ``authorized``, ``pending`` (valid anchor signature, not yet
-        approved), ``join`` (request without signature -- only without an
-        anchor), ``revoked``/``rejected`` (denied/revoked), ``invalid``.
+        mode: ``authorized``, ``join`` (request without signature -- only
+        without an anchor), ``revoked``/``rejected`` (denied/revoked),
+        ``invalid``.
+
+        Anchor mode: the trust anchor is a **shared secret and the
+        authorization itself** -- a request with a valid anchor signature
+        is authorized immediately (no pending queue, no GUI approval).
+        A local revoke or reject overrides this: revoked/denied pids are
+        refused even with a valid anchor signature (kill switch; "Allow
+        again" in the GUI lifts it).
 
         ``via_anchor``: True when the request was verified with the trust
         anchor because the peer does not (yet) know its instance secret
         (adoption sync). The engine then signs the response with the
         anchor so the peer can verify it with the key it holds.
 
-        Without a trust anchor, ``join`` is the normal join path: the
-        request is not cryptographically verified (pure name declaration via
-        header), but gets **no data** until the admin has approved it in the
-        GUI.
+        Without a trust anchor (open-join mode): ``join`` is the normal
+        join path -- the request is not cryptographically verified (pure
+        name declaration via header), but gets **no data** until the admin
+        has approved it in the GUI.
         """
         pid = headers.get("X-Fleetping-Id")
         if not pid:
@@ -246,47 +253,51 @@ class Mesh:
             secret = entry.get("secret") if entry else None
             status = entry.get("status") if entry else None
             denied = pid in self.denied
+        if not self._auth_enabled:
+            # -- Open-join mode (no anchor): GUI approval gate --
+            if status == "authorized" and secret:
+                ok, _ = auth.verify_sig(headers, secret, body)
+                # No fallback key: an unresolved signature under an
+                # authorized name is invalid (not passed through as join --
+                # otherwise impersonation would be possible)
+                return ("authorized" if ok else "invalid"), pid, False
+            if status == "revoked" and secret:
+                ok, _ = auth.verify_sig(headers, secret, body)
+                # Still signs with the old secret: refused; dropped it:
+                # new request (admin can approve again)
+                return ("revoked" if ok else "join"), pid, False
+            return ("rejected" if denied else "join"), pid, False
+        # -- Anchor mode: the anchor is the authorization --
+        # Local decisions override: a revoked or denied pid is refused even
+        # with a valid anchor signature (kill switch).
+        if status == "revoked":
+            return "revoked", pid, False
+        if denied:
+            return "rejected", pid, False
         if status == "authorized" and secret:
             ok, _ = auth.verify_sig(headers, secret, body)
             if ok:
                 return "authorized", pid, False
-            if not self._auth_enabled:
-                # Without an anchor there is no fallback key: an unresolved
-                # signature under an authorized name is invalid (not passed
-                # through as join -- otherwise impersonation would be possible)
-                return "invalid", pid, False
-            # Bootstrap/adoption: the peer does not know our secret yet and
-            # signs with the anchor. The payload (incl. the trust directory)
-            # is delivered once so it can take over the secret. Only with a
-            # valid anchor signature -- whoever lacks the anchor gets through.
+            # Adoption: the peer does not know our secret yet and signs
+            # with the anchor. The payload (incl. the trust directory) is
+            # delivered so it can take over the secret. Only with a valid
+            # anchor signature -- whoever lacks the anchor gets through.
             ok, _ = auth.verify_sig(headers, self.trust_anchor, body)
             if ok:
                 log.info("mesh: peer %s still signs with the anchor – secret "
                          "will be taken over (adoption sync)", pid)
                 return "authorized", pid, True
             return "invalid", pid, False
-        if status == "revoked" and secret:
-            ok, _ = auth.verify_sig(headers, secret, body)
-            if ok:
-                return "revoked", pid, False
-            if not self._auth_enabled:
-                # Peer no longer signs with the old secret: new request
-                # (admin can approve again)
-                return "join", pid, False
-            # Peer has dropped its trust and signs with the anchor: a new
-            # request is allowed (admin can approve again).
-            ok, _ = auth.verify_sig(headers, self.trust_anchor, body)
-            return (("pending" if ok else "invalid"), pid, False)
-        if not self._auth_enabled:
-            # Open join mode: request without signature. Data is only
-            # provided after approval (the engine API treats "join" like "pending").
-            return (("rejected" if denied else "join"), pid, False)
+        # Unknown pid: a valid anchor signature IS the approval -- no
+        # manual authorization needed in anchor mode. The secret takeover
+        # happens via the trust directory in the (anchor-verified)
+        # exchange; the response is signed with the anchor (via_anchor).
         ok, _ = auth.verify_sig(headers, self.trust_anchor, body)
         if not ok:
             return "invalid", pid, False
-        if denied:
-            return "rejected", pid, False
-        return "pending", pid, False
+        log.info("mesh: anchor-authorized peer %s (anchor mode: the anchor "
+                 "signature is the approval)", pid)
+        return "authorized", pid, True
 
     def register_pending(self, pid, claim_secret=None, url=None,
                          fingerprint=None):
@@ -336,6 +347,18 @@ class Mesh:
             if entry is None:
                 entry = self.denied.pop(pid, None)
                 if entry is None:
+                    # Lift a revoke: a revoked trust entry becomes
+                    # authorized again (its secret is already known --
+                    # also the way to re-admit peers in anchor mode,
+                    # where the revoke overrides the anchor)
+                    t = self.trust.get(pid)
+                    if t is not None and t.get("status") == "revoked":
+                        t["status"] = "authorized"
+                        t["ts"] = time.time()
+                        auth.save_trust(self.trust, self._store_dir)
+                        log.info("mesh: peer %s allowed again "
+                                 "(revoke lifted)", pid)
+                        return True
                     return False
                 from_pending = False
             else:
