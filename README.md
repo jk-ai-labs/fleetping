@@ -1,8 +1,27 @@
 # fleetping
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)
+![Dependencies](https://img.shields.io/badge/dependencies-stdlib%20only-success.svg)
+![Self-hosted](https://img.shields.io/badge/self--hosted-yes-informational.svg)
+
 Pings **any hosts/IPs from multiple locations at the same time** and shows all
 measurements **time-synchronized for direct comparison** side by side: Was an
 outage only on my end – or everywhere?
+
+![fleetping web GUI: per-host timelines with green/red bars, one row per
+measuring instance](docs/screenshot.gif)
+
+## Quickstart
+
+```bash
+git clone https://github.com/jk-ai-labs/fleetping.git
+cd fleetping
+pipx install .            # or: pip install --user .
+fleetping 192.168.1.1 8.8.8.8
+# open http://127.0.0.1:8080 (login: admin; password: env
+# FLEETPING_ADMIN_PASS, or generated and stored in ~/.config/fleetping/admin.json)
+```
 
 - **Multi-location:** multiple fleetping instances (PC, Raspberry Pi,
   Tailscale machine, …) ping the same hosts and share their measurements
