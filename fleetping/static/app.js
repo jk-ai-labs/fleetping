@@ -276,7 +276,25 @@ function buildCard(name) {
     }
   });
 
-  head.append(grip, dot, title, removeBtn);
+  const muteBtn = document.createElement("button");
+  muteBtn.className = "mute";
+  muteBtn.type = "button";
+  muteBtn.textContent = "🔇";
+  muteBtn.title = "Mute ping on this instance (the host stays in the mesh, "
+    + "other instances keep reporting)";
+  muteBtn.addEventListener("click", async () => {
+    const unmute = muteBtn.classList.contains("active");
+    try {
+      await api(unmute ? "DELETE" : "POST", "/api/hosts/mute",
+                { host: name });
+      clearError();
+      refresh();
+    } catch (err) {
+      showError(`${unmute ? "Unmute" : "Mute"} failed: ${err.message}`);
+    }
+  });
+
+  head.append(grip, dot, title, muteBtn, removeBtn);
 
   const stats = document.createElement("div");
   stats.className = "stats";
@@ -290,7 +308,7 @@ function buildCard(name) {
 
   root.append(head, stats, rowsEl, axis.el);
   hostsEl.appendChild(root);
-  return { root, dot, stats, rowsEl, rowStates: new Map(), axis };
+  return { root, dot, stats, rowsEl, rowStates: new Map(), axis, muteBtn };
 }
 
 // Ensure a row (name on the left + bars on the right) for a measurement
@@ -327,8 +345,17 @@ function statusText(st) {
 
 function renderHosts(data, windowEnd) {
   const seen = new Set();
-  for (const host of data.hosts) {
+  const mutedSet = new Set(data.muted || []);
+  const removedSet = new Set(data.removed || []);
+  // Muted hosts stay as cards (other instances keep reporting them),
+  // appended after the active ones
+  const hostList = [...data.hosts];
+  for (const h of mutedSet) {
+    if (!hostList.includes(h) && !removedSet.has(h)) hostList.push(h);
+  }
+  for (const host of hostList) {
     seen.add(host);
+    const isMuted = mutedSet.has(host);
     const sources = data.measurements[host] || {};
     const local = sources[data.self] || EMPTY_STATUS;
     const card = getCard(host);
@@ -336,37 +363,59 @@ function renderHosts(data, windowEnd) {
     // persisted sorting also holds after polls
     hostsEl.appendChild(card.root);
 
-    card.dot.className = `dot ${local.last_ok ? "ok" : "bad"}`;
+    card.dot.className = isMuted ? "dot muted"
+      : `dot ${local.last_ok ? "ok" : "bad"}`;
 
-    // Stats row (counters of this host, local reset on click)
-    card.stats.textContent = "";
-    const sent = document.createElement("span");
-    sent.textContent = `Sent: ${local.sent}`;
-    const lost = document.createElement("button");
-    lost.className = "stat lost";
-    lost.type = "button";
-    lost.title = "Click: reset the counters of this host";
-    lost.textContent = `Lost: ${local.lost}`;
-    lost.addEventListener("click", async () => {
-      try {
-        await api("POST", "/api/reset", { host });
-        clearError();
-        refresh();
-      } catch (err) {
-        showError(`Reset failed: ${err.message}`);
-      }
-    });
-    const loss = document.createElement("span");
-    loss.textContent = `Loss: ${local.loss_pct}%`;
-    const rtt = document.createElement("span");
-    rtt.className = local.last_ok ? "rtt ok" : "rtt bad";
-    rtt.textContent = `Last ping: ${statusText(local)}`;
-    card.stats.append(sent, lost, loss, rtt);
+    // Mute button state (also the unmute action)
+    card.muteBtn.classList.toggle("active", isMuted);
+    card.muteBtn.textContent = isMuted ? "🔊" : "🔇";
+    card.muteBtn.title = isMuted
+      ? "Unmute – resume pinging on this instance"
+      : "Mute ping on this instance (the host stays in the mesh, "
+        + "other instances keep reporting)";
+
+    if (isMuted) {
+      // Stats row: no local counters (no monitor here) – explain instead
+      card.stats.textContent = "";
+      const note = document.createElement("span");
+      note.className = "muted-note";
+      note.textContent = "Ping muted on this instance"
+        + " – other instances keep reporting.";
+      card.stats.appendChild(note);
+    } else {
+      // Stats row (counters of this host, local reset on click)
+      card.stats.textContent = "";
+      const sent = document.createElement("span");
+      sent.textContent = `Sent: ${local.sent}`;
+      const lost = document.createElement("button");
+      lost.className = "stat lost";
+      lost.type = "button";
+      lost.title = "Click: reset the counters of this host";
+      lost.textContent = `Lost: ${local.lost}`;
+      lost.addEventListener("click", async () => {
+        try {
+          await api("POST", "/api/reset", { host });
+          clearError();
+          refresh();
+        } catch (err) {
+          showError(`Reset failed: ${err.message}`);
+        }
+      });
+      const loss = document.createElement("span");
+      loss.textContent = `Loss: ${local.loss_pct}%`;
+      const rtt = document.createElement("span");
+      rtt.className = local.last_ok ? "rtt ok" : "rtt bad";
+      rtt.textContent = `Last ping: ${statusText(local)}`;
+      card.stats.append(sent, lost, loss, rtt);
+    }
 
     // One bar row per instance: own measurement first, then the peers
-    // (sorted). Only the last row gets minute labels.
-    const wanted = [data.self,
-                    ...Object.keys(sources).filter(s => s !== data.self).sort()];
+    // (sorted). Muted hosts have no own row here. Only the last row
+    // gets minute labels.
+    const wanted = isMuted
+      ? Object.keys(sources).sort()
+      : [data.self,
+         ...Object.keys(sources).filter(s => s !== data.self).sort()];
     for (const [src, row] of [...card.rowStates]) {
       if (!wanted.includes(src)) {
         row.rowEl.remove();
@@ -392,7 +441,7 @@ function renderHosts(data, windowEnd) {
       cards.delete(name);
     }
   }
-  emptyHint.classList.toggle("hidden", data.hosts.length > 0);
+  emptyHint.classList.toggle("hidden", hostList.length > 0);
 }
 
 // -- Mesh graph (SVG, full mesh of instances) ---------------------------------

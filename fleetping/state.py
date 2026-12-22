@@ -68,11 +68,26 @@ def load_order():
     return []
 
 
-def save_hosts(hosts_dict, order=None):
+def load_muted():
+    """Hosts whose ping is muted on this instance (per instance only)."""
+    try:
+        with open(STATE_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return []
+    muted = data.get("muted")
+    if isinstance(muted, list):
+        return [h for h in muted if isinstance(h, str) and h]
+    return []
+
+
+def save_hosts(hosts_dict, order=None, muted=None):
     """Write the host list atomically (temp file first, then replace).
 
     ``order``: optional host ordering (persisted per instance, drag & drop
     in the GUI); if omitted, the current order is kept.
+    ``muted``: optional list of hosts whose ping is muted on this
+    instance; if omitted, the current mute list is kept.
     """
     directory = os.path.dirname(STATE_PATH)
     os.makedirs(directory, exist_ok=True)
@@ -80,6 +95,8 @@ def save_hosts(hosts_dict, order=None):
     payload = {"hosts": hosts_dict}
     if order is not None:
         payload["order"] = list(order)
+    if muted is not None:
+        payload["muted"] = list(muted)
     fd, tmp = tempfile.mkstemp(dir=directory, prefix="state.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:

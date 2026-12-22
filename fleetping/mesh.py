@@ -91,6 +91,10 @@ class Mesh:
         self.hosts = dict(initial or {})
         # Host order per instance (GUI drag&drop), persisted
         self.host_order = state.load_order()
+        # Hosts whose ping is muted on this instance (per instance only,
+        # NOT propagated: the host stays in the shared list and other
+        # instances keep measuring it)
+        self.muted = set(state.load_muted())
         # peer-id -> {"urls": set[str], "last_seen": float, "last_contact": float}
         self.peers = {}
         # Peer snapshots (per peer, the last state received):
@@ -103,7 +107,8 @@ class Mesh:
         # Throttle for "peer unreachable" warnings: url -> timestamp
         self._warned_unreachable = {}
         if initial:
-            state.save_hosts(self.hosts, self.host_order)
+            state.save_hosts(self.hosts, self.host_order,
+                             sorted(self.muted))
 
     # -- local changes (CLI/GUI) ----------------------------------------
 
@@ -121,18 +126,45 @@ class Mesh:
             if not cur or cur["state"] != "active":
                 return False
             self.hosts[host] = {"state": "removed", "ts": time.time()}
+            self.muted.discard(host)
         self._changed()
         return True
 
+    def mute_host(self, host):
+        """Stop pinging this host on this instance (host stays in the mesh).
+
+        Local decision only – not propagated: other instances keep
+        measuring and reporting the host.
+        """
+        with self._lock:
+            cur = self.hosts.get(host)
+            if not cur or cur["state"] != "active" or host in self.muted:
+                return False
+            self.muted.add(host)
+        self._changed()
+        log.info("mesh: host %s muted on this instance", host)
+        return True
+
+    def unmute_host(self, host):
+        """Resume pinging a muted host on this instance."""
+        with self._lock:
+            if host not in self.muted:
+                return False
+            self.muted.discard(host)
+        self._changed()
+        log.info("mesh: host %s unmuted on this instance", host)
+        return True
+
     def active_hosts(self):
-        """Active hosts in persisted order (drag&drop).
+        """Active hosts in persisted order (drag&drop), without the ones
+        muted on this instance.
 
         Hosts not yet in the order (e.g. just arrived via mesh sync) are
         appended at the end.
         """
         with self._lock:
             active = [h for h, m in self.hosts.items()
-                      if m["state"] == "active"]
+                      if m["state"] == "active" and h not in self.muted]
         active_set = set(active)
         ordered = [h for h in self.host_order if h in active_set]
         known = set(ordered)
@@ -156,14 +188,14 @@ class Mesh:
             new_order += [h for h in active if h not in seen]
             self.host_order = new_order
             snapshot = {h: dict(m) for h, m in self.hosts.items()}
-        state.save_hosts(snapshot, new_order)
+        state.save_hosts(snapshot, new_order, sorted(self.muted))
         return True
 
     def _changed(self):
         active = self.active_hosts()
         with self._lock:
             snapshot = {h: dict(m) for h, m in self.hosts.items()}
-        state.save_hosts(snapshot, self.host_order)
+        state.save_hosts(snapshot, self.host_order, sorted(self.muted))
         log.info("mesh: host list changed (active: %s)",
                  ", ".join(active) if active else "–")
         if self._on_hosts:
@@ -633,6 +665,14 @@ class Mesh:
             if isinstance(payload.get("measurements"), dict):
                 self._store_snapshot(self._peer_meas, pid,
                                      payload["measurements"])
+                # Prune stale entries: hosts the peer no longer measures
+                # (muted or removed there) must not linger in our view
+                # as frozen old bars
+                snap = self._peer_meas.get(pid)
+                if snap:
+                    measured = payload["measurements"]
+                    for h in [k for k in snap if k not in measured]:
+                        del snap[h]
             if isinstance(payload.get("links"), dict):
                 self._store_snapshot(self._peer_links, pid,
                                      payload["links"])
@@ -1109,8 +1149,11 @@ class Mesh:
                      for pid, e in self.peers.items()]
             removed = sorted(h for h, m in self.hosts.items()
                              if m["state"] != "active")
+            muted = sorted(self.muted & {h for h, m in self.hosts.items()
+                                         if m["state"] == "active"})
         return {"self": self.name, "peers": peers,
                  "hosts": self.active_hosts(), "removed": removed,
+                 "muted": muted,
                  "auth_mode": "anchor" if self._auth_enabled else "open-join",
                  "tls": bool(self._tls_context),
                  "fingerprint": self.tls_fingerprint,
