@@ -429,6 +429,11 @@ class _ApiHandler(BaseHTTPRequestHandler):
             self._send_json(200 if ok else 400,
                             {"ok": True} if ok
                             else {"error": "order must be a list"})
+        elif path == "/hosts/mute":
+            ok = engine.mesh.mute_host(data.get("host", ""))
+            self._send_json(200 if ok else 404,
+                            {"ok": True} if ok
+                            else {"error": "Unknown or inactive host"})
         elif path == "/reset":
             host = data.get("host")
             try:
@@ -519,6 +524,16 @@ class _ApiHandler(BaseHTTPRequestHandler):
             self._send_json(200 if removed else 404,
                             {"ok": removed} if removed
                             else {"error": "Unknown pin"})
+            return
+        if path == "/hosts/mute":
+            # Unmute (before the /hosts/<name> prefix: "mute" is not a host)
+            if not self._admin_or_local():
+                return
+            data = self._read_json()
+            ok = engine.mesh.unmute_host(data.get("host", ""))
+            self._send_json(200 if ok else 404,
+                            {"ok": True} if ok
+                            else {"error": "Host is not muted"})
             return
         prefix = "/hosts/"
         if not path.startswith(prefix):

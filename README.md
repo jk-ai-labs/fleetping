@@ -94,6 +94,13 @@ pip install --user .        # or pipx install .
 - **Add host**: input field at the top; new hosts are pinged immediately and
   persisted in the host list.
 - **Remove host**: × button on the right in the host card.
+- **Mute host (per instance)**: 🔇 button in the card header – this
+  instance stops pinging the host (e.g. because a firewall blocks ICMP
+  from exactly this instance). The host stays in the shared list: other
+  instances keep measuring and reporting it (their rows remain; this
+  instance's row disappears and its stale rows are pruned on peers).
+  Muting is a local decision (own `state.json`, **not** propagated);
+  🔊 / "Unmute" resumes. The card stays visible with a note while muted.
 - **Reorder hosts**: grab the ⠿ handle on the left in the card header and
   drag the card to the desired position; the order is persistent per
   instance (own `state.json`).
@@ -445,6 +452,8 @@ Logged events:
 | POST | `/hosts` | add host (`{"host": "..."}`) |
 | DELETE | `/hosts/<name>` | remove host |
 | POST | `/hosts/order` | set host order (`{"order": [...]}`) |
+| POST | `/hosts/mute` | mute ping on this instance (`{"host": "..."}`) |
+| DELETE | `/hosts/mute` | unmute (`{"host": "..."}`) |
 | POST | `/reset` | reset counters (`{"host": "..."}` or empty = all) |
 | GET | `/mesh/state` | mesh status: instance, peers, host list |
 | GET | `/mesh/view` | merged view: measurements/links per source |

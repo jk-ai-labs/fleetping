@@ -166,6 +166,21 @@ main {
 }
 .dot.ok { background: var(--ok); }
 .dot.bad { background: var(--bad); }
+.dot.muted { background: var(--muted); }
+
+.mute {
+  padding: 2px 8px;
+  font-size: 0.9rem;
+  line-height: 1;
+  color: var(--muted);
+}
+.mute:hover { border-color: var(--muted); }
+.mute.active { color: var(--ok); }
+
+.muted-note {
+  color: var(--muted);
+  font-style: italic;
+}
 
 .remove {
   padding: 2px 10px;
