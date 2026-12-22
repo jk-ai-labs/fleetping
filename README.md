@@ -94,13 +94,14 @@ pip install --user .        # or pipx install .
 - **Add host**: input field at the top; new hosts are pinged immediately and
   persisted in the host list.
 - **Remove host**: × button on the right in the host card.
-- **Mute host (per instance)**: 🔇 button in the card header – this
-  instance stops pinging the host (e.g. because a firewall blocks ICMP
-  from exactly this instance). The host stays in the shared list: other
-  instances keep measuring and reporting it (their rows remain; this
-  instance's row disappears and its stale rows are pruned on peers).
-  Muting is a local decision (own `state.json`, **not** propagated);
-  🔊 / "Unmute" resumes. The card stays visible with a note while muted.
+- **Mute host per instance**: 🔇 button behind the instance name of a
+  bar row – that instance stops pinging the host (e.g. because a
+  firewall blocks ICMP from exactly this instance). Mute state is
+  **shared mesh state** (latest-wins per instance+host, propagated in
+  the sync payload): you can mute/unmute **any host/instance combination
+  from any GUI**. The muted row stays visible (dimmed, no bars, 🔊 to
+  unmute); the host stays in the shared list and other instances keep
+  reporting. Persisted in `state.json` (`muted` map).
 - **Reorder hosts**: grab the ⠿ handle on the left in the card header and
   drag the card to the desired position; the order is persistent per
   instance (own `state.json`).
@@ -395,6 +396,11 @@ the GUI (mesh tab, **TLS / fingerprint pinning**). Disabling only with
   the trust anchor in anchor mode, so the joining peer verifies it with the
   anchor it holds. In open-join mode (no anchor) adoption relies on the
   pinned TLS channel (see above).
+- **Mute is a trust-circle action:** any authorized instance can mute a
+  host for another instance (shared state, latest-wins) – a compromised
+  or buggy member could blind parts of the monitoring. Every self-
+  affecting mute change is logged as INFO ("set/lifted by peer …") so it
+  stays traceable; revoke the instance if needed.
 - Replay within the ±120 s window is theoretically possible (sync payloads
   are idempotent); a nonce cache would be a later extension.
 - Persisted secrets (`instance.json`, `trust.json`) are stored in cleartext
@@ -452,8 +458,8 @@ Logged events:
 | POST | `/hosts` | add host (`{"host": "..."}`) |
 | DELETE | `/hosts/<name>` | remove host |
 | POST | `/hosts/order` | set host order (`{"order": [...]}`) |
-| POST | `/hosts/mute` | mute ping on this instance (`{"host": "..."}`) |
-| DELETE | `/hosts/mute` | unmute (`{"host": "..."}`) |
+| POST | `/hosts/mute` | mute a host for an instance (`{"host": "...", "peer": "..."}`; `peer` defaults to self) |
+| DELETE | `/hosts/mute` | unmute (same body) |
 | POST | `/reset` | reset counters (`{"host": "..."}` or empty = all) |
 | GET | `/mesh/state` | mesh status: instance, peers, host list |
 | GET | `/mesh/view` | merged view: measurements/links per source |
