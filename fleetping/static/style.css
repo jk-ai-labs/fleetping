@@ -168,14 +168,25 @@ main {
 .dot.bad { background: var(--bad); }
 .dot.muted { background: var(--muted); }
 
-.mute {
-  padding: 2px 8px;
-  font-size: 0.9rem;
-  line-height: 1;
+/* Mute toggle behind the instance name in each bar row */
+.row-mute {
+  flex: 0 0 auto;
+  align-self: center;
+  padding: 1px 5px;
+  font-size: 0.75rem;
+  line-height: 1.2;
   color: var(--muted);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 6px;
 }
-.mute:hover { border-color: var(--muted); }
-.mute.active { color: var(--ok); }
+.row-mute:hover { border-color: var(--border); }
+.row-mute.active { color: var(--ok); }
+
+.strip-label.muted {
+  color: var(--muted);
+  text-decoration: line-through;
+}
 
 .muted-note {
   color: var(--muted);
@@ -193,6 +204,7 @@ main {
 .stats {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px 14px;
   margin-bottom: 6px;
   color: var(--muted);
@@ -202,7 +214,11 @@ main {
 .stats .stat {
   padding: 2px 8px;
   font-size: 0.85rem;
+  line-height: 1.2;
   color: var(--fg);
+  /* Transparent border: same box as the plain spans (no misalignment),
+     colored on hover */
+  border-color: transparent;
 }
 .stats .lost:hover { border-color: var(--bad); color: var(--bad); }
 

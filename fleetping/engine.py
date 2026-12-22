@@ -430,7 +430,12 @@ class _ApiHandler(BaseHTTPRequestHandler):
                             {"ok": True} if ok
                             else {"error": "order must be a list"})
         elif path == "/hosts/mute":
-            ok = engine.mesh.mute_host(data.get("host", ""))
+            peer = data.get("peer")
+            if peer is not None and peer != engine.mesh.name \
+                    and peer not in engine.mesh.peers:
+                self._send_json(400, {"error": f"Unknown peer: {peer}"})
+                return
+            ok = engine.mesh.mute_host(data.get("host", ""), peer)
             self._send_json(200 if ok else 404,
                             {"ok": True} if ok
                             else {"error": "Unknown or inactive host"})
@@ -530,7 +535,12 @@ class _ApiHandler(BaseHTTPRequestHandler):
             if not self._admin_or_local():
                 return
             data = self._read_json()
-            ok = engine.mesh.unmute_host(data.get("host", ""))
+            peer = data.get("peer")
+            if peer is not None and peer != engine.mesh.name \
+                    and peer not in engine.mesh.peers:
+                self._send_json(400, {"error": f"Unknown peer: {peer}"})
+                return
+            ok = engine.mesh.unmute_host(data.get("host", ""), peer)
             self._send_json(200 if ok else 404,
                             {"ok": True} if ok
                             else {"error": "Host is not muted"})

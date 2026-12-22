@@ -276,25 +276,7 @@ function buildCard(name) {
     }
   });
 
-  const muteBtn = document.createElement("button");
-  muteBtn.className = "mute";
-  muteBtn.type = "button";
-  muteBtn.textContent = "🔇";
-  muteBtn.title = "Mute ping on this instance (the host stays in the mesh, "
-    + "other instances keep reporting)";
-  muteBtn.addEventListener("click", async () => {
-    const unmute = muteBtn.classList.contains("active");
-    try {
-      await api(unmute ? "DELETE" : "POST", "/api/hosts/mute",
-                { host: name });
-      clearError();
-      refresh();
-    } catch (err) {
-      showError(`${unmute ? "Unmute" : "Mute"} failed: ${err.message}`);
-    }
-  });
-
-  head.append(grip, dot, title, muteBtn, removeBtn);
+  head.append(grip, dot, title, removeBtn);
 
   const stats = document.createElement("div");
   stats.className = "stats";
@@ -308,7 +290,7 @@ function buildCard(name) {
 
   root.append(head, stats, rowsEl, axis.el);
   hostsEl.appendChild(root);
-  return { root, dot, stats, rowsEl, rowStates: new Map(), axis, muteBtn };
+  return { root, dot, stats, rowsEl, rowStates: new Map(), axis };
 }
 
 // Ensure a row (name on the left + bars on the right) for a measurement
@@ -324,10 +306,27 @@ function ensureRow(card, src, host) {
     label.className = "strip-label";
     label.addEventListener("click", () =>
       openDetail({ kind: "host", host, src }));
+    // Mute toggle behind the instance name: mutes/unmute THIS host for
+    // THIS instance – shared mesh state, works from any GUI
+    const mute = document.createElement("button");
+    mute.type = "button";
+    mute.className = "row-mute";
+    mute.textContent = "🔇";
+    mute.addEventListener("click", async () => {
+      const unmute = mute.classList.contains("active");
+      try {
+        await api(unmute ? "DELETE" : "POST", "/api/hosts/mute",
+                  { host, peer: src });
+        clearError();
+        refresh();
+      } catch (err) {
+        showError(`${unmute ? "Unmute" : "Mute"} failed: ${err.message}`);
+      }
+    });
     const stripState = makeStrip();
-    rowEl.append(label, stripState.strip);
+    rowEl.append(label, mute, stripState.strip);
     card.rowsEl.appendChild(rowEl);
-    row = { rowEl, label, ...stripState };
+    row = { rowEl, label, mute, ...stripState };
     card.rowStates.set(src, row);
   }
   return row;
@@ -343,44 +342,46 @@ function statusText(st) {
     ? `${st.last_rtt.toFixed(1)} ms` : "DOWN";
 }
 
+function clearStrip(row) {
+  // Remove all bars/gridline marks (muted rows show no bars)
+  for (const b of row.bars) b.el.remove();
+  for (const el of row.ticks.values()) el.remove();
+  row.bars = [];
+  row.ticks.clear();
+  row.lastT = 0;
+}
+
 function renderHosts(data, windowEnd) {
   const seen = new Set();
-  const mutedSet = new Set(data.muted || []);
-  const removedSet = new Set(data.removed || []);
-  // Muted hosts stay as cards (other instances keep reporting them),
-  // appended after the active ones
-  const hostList = [...data.hosts];
-  for (const h of mutedSet) {
-    if (!hostList.includes(h) && !removedSet.has(h)) hostList.push(h);
+  // Shared mute state: instance -> [hosts] (mesh-wide, latest-wins)
+  const mutedFor = {};
+  for (const [pid, hosts] of Object.entries(data.mutes || {})) {
+    mutedFor[pid] = new Set(hosts);
   }
-  for (const host of hostList) {
+  const isMuted = (src, host) => (mutedFor[src] || new Set()).has(host);
+
+  // data.hosts is the shared active list – stable order, cards never
+  // jump around when something gets muted
+  for (const host of data.hosts) {
     seen.add(host);
-    const isMuted = mutedSet.has(host);
     const sources = data.measurements[host] || {};
     const local = sources[data.self] || EMPTY_STATUS;
+    const selfMuted = isMuted(data.self, host);
     const card = getCard(host);
     // Enforce canonical order (moves existing cards) so the
     // persisted sorting also holds after polls
     hostsEl.appendChild(card.root);
 
-    card.dot.className = isMuted ? "dot muted"
+    card.dot.className = selfMuted ? "dot muted"
       : `dot ${local.last_ok ? "ok" : "bad"}`;
 
-    // Mute button state (also the unmute action)
-    card.muteBtn.classList.toggle("active", isMuted);
-    card.muteBtn.textContent = isMuted ? "🔊" : "🔇";
-    card.muteBtn.title = isMuted
-      ? "Unmute – resume pinging on this instance"
-      : "Mute ping on this instance (the host stays in the mesh, "
-        + "other instances keep reporting)";
-
-    if (isMuted) {
+    if (selfMuted) {
       // Stats row: no local counters (no monitor here) – explain instead
       card.stats.textContent = "";
       const note = document.createElement("span");
       note.className = "muted-note";
       note.textContent = "Ping muted on this instance"
-        + " – other instances keep reporting.";
+        + " – unmute via 🔊 in your row.";
       card.stats.appendChild(note);
     } else {
       // Stats row (counters of this host, local reset on click)
@@ -409,13 +410,16 @@ function renderHosts(data, windowEnd) {
       card.stats.append(sent, lost, loss, rtt);
     }
 
-    // One bar row per instance: own measurement first, then the peers
-    // (sorted). Muted hosts have no own row here. Only the last row
-    // gets minute labels.
-    const wanted = isMuted
-      ? Object.keys(sources).sort()
-      : [data.self,
-         ...Object.keys(sources).filter(s => s !== data.self).sort()];
+    // One bar row per instance: own row first (always – also when muted,
+    // so it can be unmuted), then the peers (sorted). A row exists for
+    // every instance that measures the host OR has it muted. Muted rows
+    // are dimmed and carry no bars. Only the last row gets minute labels.
+    const srcs = new Set(Object.keys(sources));
+    for (const [pid, hosts] of Object.entries(mutedFor)) {
+      if (hosts.has(host)) srcs.add(pid);
+    }
+    const wanted = [data.self,
+                    ...[...srcs].filter(s => s !== data.self).sort()];
     for (const [src, row] of [...card.rowStates]) {
       if (!wanted.includes(src)) {
         row.rowEl.remove();
@@ -425,13 +429,24 @@ function renderHosts(data, windowEnd) {
     wanted.forEach((src) => {
       const st = sources[src] || EMPTY_STATUS;
       const row = ensureRow(card, src, host);
+      const rowMuted = isMuted(src, host);
       row.label.textContent = src;
-      row.label.className = `strip-label ${st.last_ok ? "ok" : "bad"}`;
-      row.label.title = `${src}: ${st.sent} sent, ${st.lost} lost `
-        + `(${st.loss_pct}%) – click to show the history`;
+      row.label.className = `strip-label ${rowMuted ? "muted"
+        : (st.last_ok ? "ok" : "bad")}`;
+      row.label.title = rowMuted
+        ? `${src}: muted for this host`
+        : `${src}: ${st.sent} sent, ${st.lost} lost `
+          + `(${st.loss_pct}%) – click to show the history`;
+      row.mute.classList.toggle("active", rowMuted);
+      row.mute.textContent = rowMuted ? "🔊" : "🔇";
+      row.mute.title = rowMuted
+        ? `Unmute: let ${src} ping ${host} again`
+        : `Mute: ${src} stops pinging ${host}`;
+      row.rowEl.classList.toggle("muted-row", rowMuted);
       // Enforce canonical order (moves the existing node)
       card.rowsEl.appendChild(row.rowEl);
-      renderStrip(row, st, windowEnd);
+      if (rowMuted) clearStrip(row);
+      else renderStrip(row, st, windowEnd);
     });
     renderAxis(card.axis, windowEnd);
   }
@@ -441,7 +456,7 @@ function renderHosts(data, windowEnd) {
       cards.delete(name);
     }
   }
-  emptyHint.classList.toggle("hidden", hostList.length > 0);
+  emptyHint.classList.toggle("hidden", data.hosts.length > 0);
 }
 
 // -- Mesh graph (SVG, full mesh of instances) ---------------------------------

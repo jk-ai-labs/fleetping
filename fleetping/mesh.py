@@ -33,6 +33,8 @@ MAX_DENIED = 50        # denied peers
 MAX_RELAY = 50         # peer snapshots in _peer_meas/_peer_links
 MAX_SNAPSHOT_KEYS = 500  # hosts/links per snapshot
 MAX_HISTORY = 300      # history entries per status (like the own ring buffer)
+MAX_MUTE_PEERS = 64    # instances with mute entries
+MAX_MUTE_HOSTS = 600   # muted hosts per instance
 
 log = logging.getLogger(__name__)
 
@@ -91,10 +93,17 @@ class Mesh:
         self.hosts = dict(initial or {})
         # Host order per instance (GUI drag&drop), persisted
         self.host_order = state.load_order()
-        # Hosts whose ping is muted on this instance (per instance only,
-        # NOT propagated: the host stays in the shared list and other
-        # instances keep measuring it)
-        self.muted = set(state.load_muted())
+        # Shared mute state: instance -> {host: ts}. Propagated mesh-wide
+        # (latest-wins per (instance, host)); the target instance stops/
+        # starts its monitors accordingly. Old per-instance list format
+        # migrates to a map owned by this instance.
+        raw_mutes = state.load_mutes()
+        if isinstance(raw_mutes, list):
+            self.mutes = ({self.name: {h: {"ts": time.time(), "on": True}
+                                       for h in raw_mutes}}
+                          if raw_mutes else {})
+        else:
+            self.mutes = self._sanitize_mutes(raw_mutes)
         # peer-id -> {"urls": set[str], "last_seen": float, "last_contact": float}
         self.peers = {}
         # Peer snapshots (per peer, the last state received):
@@ -107,8 +116,7 @@ class Mesh:
         # Throttle for "peer unreachable" warnings: url -> timestamp
         self._warned_unreachable = {}
         if initial:
-            state.save_hosts(self.hosts, self.host_order,
-                             sorted(self.muted))
+            state.save_hosts(self.hosts, self.host_order, self.mutes)
 
     # -- local changes (CLI/GUI) ----------------------------------------
 
@@ -126,50 +134,103 @@ class Mesh:
             if not cur or cur["state"] != "active":
                 return False
             self.hosts[host] = {"state": "removed", "ts": time.time()}
-            self.muted.discard(host)
+            # Mute entries for a removed host are meaningless – tombstone
+            # them (on: False) so a stale "on" from a peer cannot
+            # resurrect them if the host comes back
+            now = time.time()
+            for pid, entry in self.mutes.items():
+                for h in list(entry):
+                    if h == host:
+                        entry[h] = {"ts": now, "on": False}
         self._changed()
         return True
 
-    def mute_host(self, host):
-        """Stop pinging this host on this instance (host stays in the mesh).
+    @staticmethod
+    def _sanitize_mutes(raw):
+        """Clean a raw mute map: {instance: {host: {"ts": float,
+        "on": bool}}}. Accepts the older numeric-ts form (PR #4) and
+        migrates it to ``on: True``. Unmute is a tombstone (``on:
+        False``) so the removal propagates mesh-wide (latest-wins)."""
+        out = {}
+        if not isinstance(raw, dict):
+            return out
+        for pid, hosts in list(raw.items())[:MAX_MUTE_PEERS]:
+            if not isinstance(pid, str) or not pid or not isinstance(hosts, dict):
+                continue
+            clean = {}
+            for h, val in list(hosts.items())[:MAX_MUTE_HOSTS]:
+                if not isinstance(h, str) or not h:
+                    continue
+                if isinstance(val, dict):
+                    ts, on = val.get("ts"), bool(val.get("on"))
+                else:  # older numeric format: presence == muted
+                    ts, on = val, True
+                try:
+                    ts = float(ts)
+                except (TypeError, ValueError):
+                    continue
+                clean[h] = {"ts": ts, "on": on}
+            if clean:
+                out[pid] = clean
+        return out
 
-        Local decision only – not propagated: other instances keep
-        measuring and reporting the host.
+    def mute_host(self, host, pid=None):
+        """Mute pinging `host` for instance `pid` (default: this instance).
+
+        Shared mesh state: propagates to all instances (latest-wins per
+        (instance, host)); the target instance stops its monitor there.
+        The host stays in the shared host list.
         """
+        pid = pid or self.name
         with self._lock:
             cur = self.hosts.get(host)
-            if not cur or cur["state"] != "active" or host in self.muted:
+            if not cur or cur["state"] != "active":
                 return False
-            self.muted.add(host)
+            entry = self.mutes.setdefault(pid, {})
+            if entry.get(host, {}).get("on"):
+                return False
+            entry[host] = {"ts": time.time(), "on": True}
+        log.info("mesh: host %s muted for instance %s%s", host, pid,
+                 "" if pid == self.name else " (remote mute)")
         self._changed()
-        log.info("mesh: host %s muted on this instance", host)
         return True
 
-    def unmute_host(self, host):
-        """Resume pinging a muted host on this instance."""
-        with self._lock:
-            if host not in self.muted:
-                return False
-            self.muted.discard(host)
-        self._changed()
-        log.info("mesh: host %s unmuted on this instance", host)
-        return True
+    def unmute_host(self, host, pid=None):
+        """Resume pinging `host` for instance `pid` (default: this one).
 
-    def active_hosts(self):
-        """Active hosts in persisted order (drag&drop), without the ones
-        muted on this instance.
-
-        Hosts not yet in the order (e.g. just arrived via mesh sync) are
-        appended at the end.
+        Writes a tombstone (``on: False``) instead of deleting the entry,
+        so the removal propagates to the other instances.
         """
+        pid = pid or self.name
+        with self._lock:
+            entry = self.mutes.get(pid)
+            if not entry or not entry.get(host, {}).get("on"):
+                return False
+            entry[host] = {"ts": time.time(), "on": False}
+        log.info("mesh: host %s unmuted for instance %s%s", host, pid,
+                 "" if pid == self.name else " (remote unmute)")
+        self._changed()
+        return True
+
+    def shared_active_hosts(self):
+        """All active hosts of the shared list, in persisted order
+        (drag&drop). Hosts not yet in the order are appended at the end."""
         with self._lock:
             active = [h for h, m in self.hosts.items()
-                      if m["state"] == "active" and h not in self.muted]
+                      if m["state"] == "active"]
         active_set = set(active)
         ordered = [h for h in self.host_order if h in active_set]
-        known = set(ordered)
-        ordered += [h for h in active if h not in known]
+        ordered += [h for h in active if h not in set(ordered)]
         return ordered
+
+    def active_hosts(self):
+        """Shared active hosts minus the ones muted for this instance
+        (the list the monitors follow)."""
+        shared = self.shared_active_hosts()
+        with self._lock:
+            mine = self.mutes.get(self.name, {})
+        return [h for h in shared
+                if not mine.get(h, {}).get("on")]
 
     def set_host_order(self, order):
         """Set the host order (GUI): validate, apply, save."""
@@ -188,16 +249,19 @@ class Mesh:
             new_order += [h for h in active if h not in seen]
             self.host_order = new_order
             snapshot = {h: dict(m) for h, m in self.hosts.items()}
-        state.save_hosts(snapshot, new_order, sorted(self.muted))
+        state.save_hosts(snapshot, new_order, self.mutes)
         return True
 
-    def _changed(self):
+    def _changed(self, message=None):
         active = self.active_hosts()
         with self._lock:
             snapshot = {h: dict(m) for h, m in self.hosts.items()}
-        state.save_hosts(snapshot, self.host_order, sorted(self.muted))
-        log.info("mesh: host list changed (active: %s)",
-                 ", ".join(active) if active else "–")
+        state.save_hosts(snapshot, self.host_order, self.mutes)
+        if message:
+            log.info("%s", message)
+        else:
+            log.info("mesh: host list changed (active: %s)",
+                     ", ".join(active) if active else "–")
         if self._on_hosts:
             self._on_hosts(active)
 
@@ -559,6 +623,9 @@ class Mesh:
                 # plus the secrets/status of all peers -- authorizations
                 # propagate mesh-wide this way (latest-wins per ts).
                 "trust": self._trust_entries(),
+                # Shared mute state (instance -> {host: ts}), latest-wins
+                # per (instance, host)
+                "mutes": {p: dict(e) for p, e in self.mutes.items()},
                 # Own TLS fingerprint: the recipient can display it on the
                 # request and automatically pin it on approval
                 "fingerprint": self.tls_fingerprint,
@@ -626,6 +693,61 @@ class Mesh:
         if changed:
             auth.save_trust(self.trust, self._store_dir)
 
+    def _merge_mutes(self, raw, sender=None):
+        """Take over mute entries (latest-wins per (instance, host)).
+
+        Mutes are shared mesh state: any authorized instance may mute a
+        host for another instance (documented under "Limits (honestly)";
+        self-affecting changes are logged). Runs with the lock held
+        (called from ``receive``); returns True when the entries for THIS
+        instance changed (monitors need a resync).
+        """
+        if not isinstance(raw, dict):
+            return False
+        changed = False
+        self_changed = False
+        for pid, hosts in raw.items():
+            if not isinstance(pid, str) or not pid \
+                    or not isinstance(hosts, dict):
+                continue
+            if pid not in self.mutes and len(self.mutes) >= MAX_MUTE_PEERS:
+                self._warn_cap("muted instances", MAX_MUTE_PEERS)
+                continue
+            entry = self.mutes.setdefault(pid, {})
+            for h, val in hosts.items():
+                if not isinstance(h, str) or not h:
+                    continue
+                if len(entry) >= MAX_MUTE_HOSTS and h not in entry:
+                    self._warn_cap("muted hosts per instance",
+                                   MAX_MUTE_HOSTS)
+                    break
+                if isinstance(val, dict):
+                    ts, on = val.get("ts"), bool(val.get("on"))
+                else:  # older numeric format: presence == muted
+                    ts, on = val, True
+                try:
+                    ts = float(ts)
+                except (TypeError, ValueError):
+                    continue
+                cur = entry.get(h, {}).get("ts")
+                if cur is not None and cur >= ts:
+                    continue
+                was_on = entry.get(h, {}).get("on")
+                entry[h] = {"ts": ts, "on": on}
+                changed = True
+                if pid == self.name and was_on != on:
+                    self_changed = True
+                    log.info("mesh: mute of host %s for this instance was "
+                             "%s by peer '%s'", h,
+                             "set" if on else "lifted", sender or "–")
+        for pid in [p for p, e in self.mutes.items() if not e]:
+            del self.mutes[pid]
+            changed = True
+        if changed:
+            state.save_hosts({h: dict(m) for h, m in self.hosts.items()},
+                             self.host_order, self.mutes)
+        return self_changed
+
     def receive(self, payload, source_url=None, client_ip=None, push=False,
                 expected_pid=None):
         """Process a peer payload (pull response or push).
@@ -646,6 +768,7 @@ class Mesh:
         if not url and client_ip and payload.get("port"):
             url = f"http://{client_ip}:{payload['port']}"
         changed = self._merge_hosts(payload.get("hosts", {}))
+        mutes_changed = False
         with self._lock:
             for peer in payload.get("peers", []):
                 self._merge_peer_entry(peer)
@@ -680,6 +803,12 @@ class Mesh:
             self._merge_relay(payload.get("relay"), pid)
             # Trust directory propagates authorizations mesh-wide
             self._merge_trust(payload.get("trust"), pid)
+            # Shared mute state (may stop/start this instance's monitors)
+            mutes_changed = self._merge_mutes(payload.get("mutes"),
+                                              sender=pid)
+        if mutes_changed:
+            self._changed("mesh: mute state for this instance changed "
+                          "(remote) – resyncing monitors")
         if changed:
             self._changed()
 
@@ -1141,6 +1270,7 @@ class Mesh:
 
     def status(self):
         now = time.time()
+        shared = self.shared_active_hosts()
         with self._lock:
             peers = [{"id": pid, "urls": sorted(e["urls"]),
                       "online": e["last_contact"] > 0
@@ -1149,11 +1279,13 @@ class Mesh:
                      for pid, e in self.peers.items()]
             removed = sorted(h for h, m in self.hosts.items()
                              if m["state"] != "active")
-            muted = sorted(self.muted & {h for h, m in self.hosts.items()
-                                         if m["state"] == "active"})
+            # GUI only needs the active mutes (tombstones stay internal)
+            mutes = {p: sorted(h for h, e in entries.items() if e.get("on"))
+                     for p, entries in sorted(self.mutes.items())}
+            mutes = {p: hs for p, hs in mutes.items() if hs}
         return {"self": self.name, "peers": peers,
-                 "hosts": self.active_hosts(), "removed": removed,
-                 "muted": muted,
+                 "hosts": shared, "removed": removed,
+                 "mutes": mutes,
                  "auth_mode": "anchor" if self._auth_enabled else "open-join",
                  "tls": bool(self._tls_context),
                  "fingerprint": self.tls_fingerprint,
