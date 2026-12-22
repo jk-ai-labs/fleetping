@@ -276,7 +276,21 @@ function buildCard(name) {
     }
   });
 
-  head.append(grip, dot, title, removeBtn);
+  // Collapse toggle (only shown while the host is clean – no losses in
+  // the window from any instance): ⊞ show individual bars, ⊟ merge
+  const collapseBtn = document.createElement("button");
+  collapseBtn.className = "collapse-toggle";
+  collapseBtn.type = "button";
+  collapseBtn.style.display = "none";
+  collapseBtn.addEventListener("click", () => {
+    const key = expandedKey(name);
+    if (localStorage.getItem(key)) localStorage.removeItem(key);
+    else localStorage.setItem(key, "1");
+    clearError();
+    refresh();
+  });
+
+  head.append(grip, dot, title, collapseBtn, removeBtn);
 
   const stats = document.createElement("div");
   stats.className = "stats";
@@ -288,9 +302,33 @@ function buildCard(name) {
   rowsEl.className = "strip-rows";
   const axis = makeAxis();
 
+  // Merged "all OK" row for clean hosts (no losses in the window from
+  // any instance): replaces the individual rows until the user expands
+  // them again via the ⊞/⊟ toggle (preference per host, localStorage)
+  const mergedEl = document.createElement("div");
+  mergedEl.className = "strip-row merged-row";
+  mergedEl.style.display = "none";
+  const mergedLabel = document.createElement("button");
+  mergedLabel.type = "button";
+  mergedLabel.className = "strip-label ok";
+  mergedLabel.addEventListener("click", () => {
+    if (card.mergedSrc) {
+      openDetail({ kind: "host", host: name, src: card.mergedSrc });
+    }
+  });
+  const mergedStrip = document.createElement("div");
+  mergedStrip.className = "strip";
+  const mergedOk = document.createElement("div");
+  mergedOk.className = "strip-ok";
+  mergedStrip.appendChild(mergedOk);
+  mergedEl.append(mergedLabel, mergedStrip);
+  rowsEl.insertBefore(mergedEl, rowsEl.firstChild);
+
   root.append(head, stats, rowsEl, axis.el);
   hostsEl.appendChild(root);
-  return { root, dot, stats, rowsEl, rowStates: new Map(), axis };
+  return { root, dot, stats, rowsEl, rowStates: new Map(), axis,
+           mergedEl, mergedLabel, mergedOk, mergedSrc: null,
+           collapseBtn };
 }
 
 // Ensure a row (name on the left + bars on the right) for a measurement
@@ -349,6 +387,25 @@ function clearStrip(row) {
   row.bars = [];
   row.ticks.clear();
   row.lastT = 0;
+}
+
+// Per-host preference "show individual bars even when clean"
+// (browser-local; the merged view is the default for clean hosts)
+function expandedKey(host) {
+  return "fleetping.expanded." + host;
+}
+
+// [entries, losses] of one source inside the visible window
+function windowCounts(status, windowStart) {
+  let entries = 0;
+  let losses = 0;
+  for (const e of (status && status.history) || []) {
+    if (e.t >= windowStart) {
+      entries++;
+      if (!e.ok) losses++;
+    }
+  }
+  return [entries, losses];
 }
 
 function renderHosts(data, windowEnd) {
@@ -426,10 +483,50 @@ function renderHosts(data, windowEnd) {
         card.rowStates.delete(src);
       }
     }
+
+    // Clean check for the merged view: no losses in the window from any
+    // instance (muted rows excluded – they are not pinged on purpose);
+    // at least one ping in the window. Losses always force the
+    // individual rows back.
+    const windowStart = windowEnd - WINDOW_SECONDS;
+    let anyWindow = false;
+    let anyLoss = false;
+    const activeSrcs = [];
+    for (const src of wanted) {
+      if (isMuted(src, host)) continue;
+      activeSrcs.push(src);
+      const [entries, losses] = windowCounts(sources[src], windowStart);
+      if (entries) anyWindow = true;
+      if (losses) anyLoss = true;
+    }
+    const clean = anyWindow && !anyLoss;
+    const mergeActive = clean
+      && !localStorage.getItem(expandedKey(host));
+
+    // Collapse toggle: only meaningful while the host is clean
+    card.collapseBtn.style.display = clean ? "" : "none";
+    card.collapseBtn.textContent = mergeActive ? "⊞" : "⊟";
+    card.collapseBtn.title = mergeActive
+      ? "Show individual bars (no losses in the window)"
+      : "Merge bars again (no losses in the window)";
+
+    if (mergeActive) {
+      card.mergedEl.style.display = "";
+      card.mergedLabel.textContent = `all OK (${activeSrcs.length})`;
+      card.mergedLabel.title = "No losses in this window from any "
+        + "instance – click for the per-instance history";
+      card.mergedSrc = activeSrcs[0];
+    } else {
+      card.mergedEl.style.display = "none";
+      card.mergedSrc = null;
+    }
+
     wanted.forEach((src) => {
       const st = sources[src] || EMPTY_STATUS;
       const row = ensureRow(card, src, host);
       const rowMuted = isMuted(src, host);
+      row.rowEl.classList.toggle("hidden-row", mergeActive);
+      if (mergeActive) return; // no strip work while merged
       row.label.textContent = src;
       row.label.className = `strip-label ${rowMuted ? "muted"
         : (st.last_ok ? "ok" : "bad")}`;
