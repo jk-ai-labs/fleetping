@@ -115,6 +115,12 @@ pip install --user .        # or pipx install .
   minute markers with time labels on the last row. The scaling
   adapts to the window width – the entire time window is always
   visible, nothing is scrolled. Tooltip with timestamp and RTT.
+- **Auto-merge for clean hosts**: if **no instance lost a ping** to a
+  host within the visible 5-minute window, its individual bar rows
+  collapse into a single merged "all OK (N)" row with a continuous
+  green strip. Any loss forces the individual rows back. Per host, the
+  ⊞/⊟ toggle in the card header overrides the merge (preference is
+  browser-local, `localStorage`).
 - **"Hosts" / "Mesh" tabs** (via click or URL anchor `#mesh`):
 - **Mesh view**: full-mesh graph of the instances as a handcrafted SVG
   (no framework): nodes = instances (own one with a blue ring, offline
