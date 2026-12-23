@@ -121,9 +121,16 @@ pip install --user .        # or pipx install .
   green strip. Any loss forces the individual rows back. **Muted rows
   are never hidden by the merge** (they are controls, not data): the
   dimmed muted row with its 🔊 stays visible – on every GUI – as the
-  unmute path, so the grey dot/stats note always have a counterpart.
+  unmute path, so the muted note always has a visible unmute button.
   Per host, the ⊞/⊟ toggle in the card header overrides the merge
   (preference is browser-local, `localStorage`).
+- **Status dot** (next to the host name) shows the host's **mesh-wide
+  state**, not whether this instance pings it – window-scoped (5 min),
+  muted instances excluded: **green** = every measuring instance lost
+  nothing (same condition as the merged "all OK" strip), **red** =
+  every measuring instance lost something, **grey** = nobody measures
+  (all muted / no data). Mixed cases: red if at least as many
+  instances report losses as fine (ties go red – losses stay visible).
 - **"Hosts" / "Mesh" tabs** (via click or URL anchor `#mesh`):
 - **Mesh view**: full-mesh graph of the instances as a handcrafted SVG
   (no framework): nodes = instances (own one with a blue ring, offline
