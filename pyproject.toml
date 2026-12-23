@@ -9,6 +9,11 @@ description = "Ping tool with web GUI: monitor hosts via CLI or GUI, latency his
 license = {text = "MIT"}
 readme = "README.md"
 requires-python = ">=3.10"
+authors = [{name = "jk-ai-labs", email = "371746309+jk-ai-labs@users.noreply.github.com"}]
+
+[project.urls]
+Repository = "https://github.com/jk-ai-labs/fleetping"
+Issues = "https://github.com/jk-ai-labs/fleetping/issues"
 
 [project.scripts]
 fleetping = "fleetping.__main__:main"
