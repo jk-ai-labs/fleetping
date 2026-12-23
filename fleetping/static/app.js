@@ -525,8 +525,12 @@ function renderHosts(data, windowEnd) {
       const st = sources[src] || EMPTY_STATUS;
       const row = ensureRow(card, src, host);
       const rowMuted = isMuted(src, host);
-      row.rowEl.classList.toggle("hidden-row", mergeActive);
-      if (mergeActive) return; // no strip work while merged
+      // Muted rows are controls, not data: the merge never hides them –
+      // their 🔊 stays the visible unmute path (also on peer GUIs), and
+      // the grey dot / stats note always have a visible counterpart
+      const hide = mergeActive && !rowMuted;
+      row.rowEl.classList.toggle("hidden-row", hide);
+      if (hide) return; // no strip work while merged
       row.label.textContent = src;
       row.label.className = `strip-label ${rowMuted ? "muted"
         : (st.last_ok ? "ok" : "bad")}`;
