@@ -395,6 +395,17 @@ function expandedKey(host) {
   return "fleetping.expanded." + host;
 }
 
+// Card dot color from the per-source window counts (muted sources
+// excluded by the caller): green = every measuring source fine,
+// red = every measuring source lost, gray = nobody measures
+// (all muted / no data), half-green/half-red = both states present.
+function dotState(okSrcs, badSrcs) {
+  if (!okSrcs && !badSrcs) return "muted";
+  if (!badSrcs) return "ok";
+  if (!okSrcs) return "bad";
+  return "mixed";
+}
+
 // [entries, losses] of one source inside the visible window
 function windowCounts(status, windowStart) {
   let entries = 0;
@@ -429,13 +440,8 @@ function renderHosts(data, windowEnd) {
     // persisted sorting also holds after polls
     hostsEl.appendChild(card.root);
 
-    // Card dot = the host's mesh-wide state, not "do I ping it":
-    // window-scoped (visible 5 min), muted sources excluded.
-    // green: every measuring (non-muted) source lost nothing;
-    // red: every measuring source lost something;
-    // gray: nobody measures (all muted / no data in the window);
-    // mixed: red if at least as many sources report losses as fine
-    // (ties go red – losses stay visible).
+    // Card dot = the host's mesh-wide state, not "do I ping it"
+    // (see dotState for the color rules)
     const dotStart = windowEnd - WINDOW_SECONDS;
     let okSrcs = 0;
     let badSrcs = 0;
@@ -446,14 +452,9 @@ function renderHosts(data, windowEnd) {
       if (losses) badSrcs++;
       else okSrcs++;
     }
-    const measuring = okSrcs + badSrcs;
-    let dotState;
-    if (!measuring) dotState = "muted";
-    else if (!badSrcs) dotState = "ok";
-    else if (!okSrcs) dotState = "bad";
-    else dotState = badSrcs >= okSrcs ? "bad" : "ok";
-    card.dot.className = `dot ${dotState}`;
-    card.dot.title = dotState === "muted"
+    const ds = dotState(okSrcs, badSrcs);
+    card.dot.className = `dot ${ds}`;
+    card.dot.title = ds === "muted"
       ? "No instance is measuring this host (all muted or no data)"
       : `${okSrcs} without losses, ${badSrcs} with losses `
         + "(5-min window, muted excluded)";
