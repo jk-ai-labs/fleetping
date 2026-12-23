@@ -429,8 +429,34 @@ function renderHosts(data, windowEnd) {
     // persisted sorting also holds after polls
     hostsEl.appendChild(card.root);
 
-    card.dot.className = selfMuted ? "dot muted"
-      : `dot ${local.last_ok ? "ok" : "bad"}`;
+    // Card dot = the host's mesh-wide state, not "do I ping it":
+    // window-scoped (visible 5 min), muted sources excluded.
+    // green: every measuring (non-muted) source lost nothing;
+    // red: every measuring source lost something;
+    // gray: nobody measures (all muted / no data in the window);
+    // mixed: red if at least as many sources report losses as fine
+    // (ties go red – losses stay visible).
+    const dotStart = windowEnd - WINDOW_SECONDS;
+    let okSrcs = 0;
+    let badSrcs = 0;
+    for (const [src, st] of Object.entries(sources)) {
+      if (isMuted(src, host)) continue;
+      const [entries, losses] = windowCounts(st, dotStart);
+      if (!entries) continue; // neutral: not measuring in this window
+      if (losses) badSrcs++;
+      else okSrcs++;
+    }
+    const measuring = okSrcs + badSrcs;
+    let dotState;
+    if (!measuring) dotState = "muted";
+    else if (!badSrcs) dotState = "ok";
+    else if (!okSrcs) dotState = "bad";
+    else dotState = badSrcs >= okSrcs ? "bad" : "ok";
+    card.dot.className = `dot ${dotState}`;
+    card.dot.title = dotState === "muted"
+      ? "No instance is measuring this host (all muted or no data)"
+      : `${okSrcs} without losses, ${badSrcs} with losses `
+        + "(5-min window, muted excluded)";
 
     if (selfMuted) {
       // Stats row: no local counters (no monitor here) – explain instead
