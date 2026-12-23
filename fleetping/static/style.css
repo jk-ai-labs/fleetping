@@ -167,6 +167,10 @@ main {
 .dot.ok { background: var(--ok); }
 .dot.bad { background: var(--bad); }
 .dot.muted { background: var(--muted); }
+/* Mixed: some measuring instances fine, some losing – half green,
+   half red, so neither state is hidden */
+.dot.mixed { background: linear-gradient(90deg,
+  var(--ok) 0 50%, var(--bad) 50% 100%); }
 
 /* Mute toggle behind the instance name in each bar row */
 .row-mute {

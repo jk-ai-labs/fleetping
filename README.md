@@ -129,8 +129,8 @@ pip install --user .        # or pipx install .
   muted instances excluded: **green** = every measuring instance lost
   nothing (same condition as the merged "all OK" strip), **red** =
   every measuring instance lost something, **grey** = nobody measures
-  (all muted / no data). Mixed cases: red if at least as many
-  instances report losses as fine (ties go red – losses stay visible).
+  (all muted / no data), **half green / half red** = mixed – some
+  measuring instances fine, some losing (neither state hidden).
 - **"Hosts" / "Mesh" tabs** (via click or URL anchor `#mesh`):
 - **Mesh view**: full-mesh graph of the instances as a handcrafted SVG
   (no framework): nodes = instances (own one with a blue ring, offline
