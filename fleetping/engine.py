@@ -312,7 +312,10 @@ class _ApiHandler(BaseHTTPRequestHandler):
     """
 
     def log_message(self, fmt, *args):
-        log.debug("api: %s %s", self.command, self.path)
+        # command/path may not exist on a malformed request line –
+        # guard with getattr so logging cannot crash the error path
+        log.debug("api: %s %s", getattr(self, "command", "?"),
+                  getattr(self, "path", "?"))
 
     def _send_json(self, code, obj):
         body = json.dumps(obj).encode("utf-8")

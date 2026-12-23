@@ -43,8 +43,12 @@ class WebHandler(BaseHTTPRequestHandler):
     """Static files + API proxy to the engine (login page + session)."""
 
     def log_message(self, fmt, *args):
-        # Deliberately without headers: never log cookies/passwords
-        log.debug("web: %s %s", self.command, self.path)
+        # Deliberately without headers: never log cookies/passwords.
+        # On a malformed request line (e.g. a TLS handshake against this
+        # plaintext port) command/path do not exist yet – guard with
+        # getattr so logging cannot crash the error path itself.
+        log.debug("web: %s %s", getattr(self, "command", "?"),
+                  getattr(self, "path", "?"))
 
     # -- Session ------------------------------------------------------------
 
