@@ -118,12 +118,12 @@ pip install --user .        # or pipx install .
 - **Auto-merge for clean hosts**: if **no instance lost a ping** to a
   host within the visible 5-minute window, its individual bar rows
   collapse into a single merged "all OK (N)" row with a continuous
-  green strip. Any loss forces the individual rows back. **Muted rows
-  are never hidden by the merge** (they are controls, not data): the
-  dimmed muted row with its 🔊 stays visible – on every GUI – as the
-  unmute path, so the muted note always has a visible unmute button.
-  Per host, the ⊞/⊟ toggle in the card header overrides the merge
-  (preference is browser-local, `localStorage`).
+  green strip. Any loss forces the individual rows back. To save space
+  the merge hides **all** rows, muted ones included (the tooltip notes
+  how many muted instances are hidden); **⊞ reveals them again**, each
+  with its 🔊 unmute button. Per host, the ⊞/⊟ toggle in the card
+  header overrides the merge (preference is browser-local,
+  `localStorage`).
 - **Status dot** (next to the host name) shows the host's **mesh-wide
   state**, not whether this instance pings it – window-scoped (5 min),
   muted instances excluded: **green** = every measuring instance lost

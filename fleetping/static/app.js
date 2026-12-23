@@ -465,7 +465,7 @@ function renderHosts(data, windowEnd) {
       const note = document.createElement("span");
       note.className = "muted-note";
       note.textContent = "Ping muted on this instance"
-        + " – unmute via 🔊 in your row.";
+        + " – unmute via 🔊 (⊞ if the rows are merged).";
       card.stats.appendChild(note);
     } else {
       // Stats row (counters of this host, local reset on click)
@@ -540,8 +540,14 @@ function renderHosts(data, windowEnd) {
     if (mergeActive) {
       card.mergedEl.style.display = "";
       card.mergedLabel.textContent = `all OK (${activeSrcs.length})`;
+      const hiddenMuted = wanted.filter(
+        (s) => isMuted(s, host)).length;
       card.mergedLabel.title = "No losses in this window from any "
-        + "instance – click for the per-instance history";
+        + "instance – click for the per-instance history"
+        + (hiddenMuted
+          ? ` · ${hiddenMuted} muted instance${hiddenMuted > 1 ? "s" : ""} `
+            + "hidden (⊞ shows them)"
+          : "");
       card.mergedSrc = activeSrcs[0];
     } else {
       card.mergedEl.style.display = "none";
@@ -552,10 +558,9 @@ function renderHosts(data, windowEnd) {
       const st = sources[src] || EMPTY_STATUS;
       const row = ensureRow(card, src, host);
       const rowMuted = isMuted(src, host);
-      // Muted rows are controls, not data: the merge never hides them –
-      // their 🔊 stays the visible unmute path (also on peer GUIs), and
-      // the grey dot / stats note always have a visible counterpart
-      const hide = mergeActive && !rowMuted;
+      // Merged view saves space: ALL rows hide – muted ones included.
+      // ⊞ reveals them again, each with its 🔊 unmute button.
+      const hide = mergeActive;
       row.rowEl.classList.toggle("hidden-row", hide);
       if (hide) return; // no strip work while merged
       row.label.textContent = src;
