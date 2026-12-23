@@ -118,9 +118,12 @@ pip install --user .        # or pipx install .
 - **Auto-merge for clean hosts**: if **no instance lost a ping** to a
   host within the visible 5-minute window, its individual bar rows
   collapse into a single merged "all OK (N)" row with a continuous
-  green strip. Any loss forces the individual rows back. Per host, the
-  ⊞/⊟ toggle in the card header overrides the merge (preference is
-  browser-local, `localStorage`).
+  green strip. Any loss forces the individual rows back. **Muted rows
+  are never hidden by the merge** (they are controls, not data): the
+  dimmed muted row with its 🔊 stays visible – on every GUI – as the
+  unmute path, so the grey dot/stats note always have a counterpart.
+  Per host, the ⊞/⊟ toggle in the card header overrides the merge
+  (preference is browser-local, `localStorage`).
 - **"Hosts" / "Mesh" tabs** (via click or URL anchor `#mesh`):
 - **Mesh view**: full-mesh graph of the instances as a handcrafted SVG
   (no framework): nodes = instances (own one with a blue ring, offline
